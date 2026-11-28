@@ -1,16 +1,16 @@
 ﻿using Healthcare.Dtos.Clinics;
 using Healthcare.Models;
-using Microsoft.EntityFrameworkCore;
+using Healthcare.Repositories;
 
 namespace Healthcare.Services;
 
 public class ClinicService
 {
-    private readonly HealthcareSystemContext _context;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public ClinicService(HealthcareSystemContext context)
+    public ClinicService(IUnitOfWork unitOfWork)
     {
-        _context = context;
+        _unitOfWork = unitOfWork;
     }
 
     // ================================================================
@@ -18,11 +18,7 @@ public class ClinicService
     // ================================================================
     public async Task<List<ClinicResponse>> GetDoctorClinicsAsync(int doctorId)
     {
-        var clinics = await _context.Clinics
-            .Where(c => c.DoctorId == doctorId)
-            .Include(c => c.Breaks)
-            .Include(c => c.Doctor) // ✅ زودنا Include للدكتور
-            .ToListAsync();
+        var clinics = await _unitOfWork.Clinics.GetDoctorClinicsWithDetailsAsync(doctorId); ;
 
         return clinics.Select(MapToResponse).ToList();
     }
@@ -51,8 +47,8 @@ public class ClinicService
             SlotDurationMinutes = request.SlotDurationMinutes ?? 30
         };
 
-        _context.Clinics.Add(clinic);
-        await _context.SaveChangesAsync();
+        await _unitOfWork.Clinics.AddAsync(clinic);
+        await _unitOfWork.SaveChangesAsync();
 
         return MapToResponse(clinic);
     }
@@ -62,10 +58,7 @@ public class ClinicService
     // ================================================================
     public async Task<ClinicResponse> UpdateClinicAsync(int doctorId, int clinicId, ClinicUpsertRequest request)
     {
-        var clinic = await _context.Clinics
-            .Include(c => c.Breaks)
-            .Include(c => c.Doctor) // ✅ زودنا Include للدكتور
-            .FirstOrDefaultAsync(c => c.ClinicId == clinicId && c.DoctorId == doctorId);
+        var clinic = await _unitOfWork.Clinics.GetDoctorClinicWithDetailsAsync(clinicId, doctorId);
 
         if (clinic == null)
             throw new Exception("العيادة مش موجودة أو مش بتاعتك");
@@ -89,7 +82,7 @@ public class ClinicService
         if (!string.IsNullOrWhiteSpace(request.WorkEndTime))
             clinic.WorkEndTime = ParseTime(request.WorkEndTime);
 
-        await _context.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync();
         return MapToResponse(clinic);
     }
 
@@ -98,14 +91,13 @@ public class ClinicService
     // ================================================================
     public async Task<bool> DeleteClinicAsync(int doctorId, int clinicId)
     {
-        var clinic = await _context.Clinics
-            .FirstOrDefaultAsync(c => c.ClinicId == clinicId && c.DoctorId == doctorId);
+        var clinic = await _unitOfWork.Clinics.GetDoctorClinicAsync(clinicId, doctorId);
 
         if (clinic == null)
             throw new Exception("العيادة مش موجودة أو مش بتاعتك");
 
-        _context.Clinics.Remove(clinic);
-        await _context.SaveChangesAsync();
+        _unitOfWork.Clinics.Remove(clinic);
+        await _unitOfWork.SaveChangesAsync();
         return true;
     }
 
@@ -114,10 +106,7 @@ public class ClinicService
     // ================================================================
     public async Task<ClinicResponse> AddBreakAsync(int doctorId, int clinicId, AddBreakRequest request)
     {
-        var clinic = await _context.Clinics
-            .Include(c => c.Breaks)
-            .Include(c => c.Doctor) // ✅ زودنا Include للدكتور
-            .FirstOrDefaultAsync(c => c.ClinicId == clinicId && c.DoctorId == doctorId);
+        var clinic = await _unitOfWork.Clinics.GetDoctorClinicWithDetailsAsync(clinicId, doctorId);
 
         if (clinic == null)
             throw new Exception("العيادة مش موجودة أو مش بتاعتك");
@@ -148,7 +137,7 @@ public class ClinicService
             throw new Exception("البريك ده موجود بالفعل");
 
         clinic.Breaks.Add(new ClinicBreak { ClinicId = clinicId, BreakTime = breakTime });
-        await _context.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync();
 
         return MapToResponse(clinic);
     }
@@ -161,17 +150,13 @@ public class ClinicService
         if (!TimeOnly.TryParse(breakTime, out var time))
             throw new Exception("الوقت مش صح");
 
-        var breakEntry = await _context.ClinicBreaks
-            .Include(b => b.Clinic)
-            .FirstOrDefaultAsync(b => b.ClinicId == clinicId
-                                   && b.Clinic.DoctorId == doctorId
-                                   && b.BreakTime == time);
+        var breakEntry = await _unitOfWork.ClinicBreaks.GetDoctorBreakAsync(clinicId, doctorId, time);
 
         if (breakEntry == null)
             throw new Exception("البريك مش موجود");
 
-        _context.ClinicBreaks.Remove(breakEntry);
-        await _context.SaveChangesAsync();
+        _unitOfWork.ClinicBreaks.Remove(breakEntry);
+        await _unitOfWork.SaveChangesAsync();
         return true;
     }
 
@@ -184,13 +169,7 @@ public class ClinicService
         var newStart = TimeOnly.Parse(request.WorkStartTime!);
         var newEnd = TimeOnly.Parse(request.WorkEndTime!);
 
-        var otherClinics = await _context.Clinics
-            .Where(c => c.DoctorId == doctorId
-                     && c.WorkingDays != null
-                     && c.WorkStartTime != null
-                     && c.WorkEndTime != null
-                     && (excludeClinicId == null || c.ClinicId != excludeClinicId))
-            .ToListAsync();
+        var otherClinics = await _unitOfWork.Clinics.GetDoctorScheduledClinicsAsync(doctorId, excludeClinicId);
 
         foreach (var clinic in otherClinics)
         {
