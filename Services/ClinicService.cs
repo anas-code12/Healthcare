@@ -4,7 +4,7 @@ using Healthcare.Repositories;
 
 namespace Healthcare.Services;
 
-public class ClinicService
+public class ClinicService : IClinicService
 {
     private readonly IUnitOfWork _unitOfWork;
 
